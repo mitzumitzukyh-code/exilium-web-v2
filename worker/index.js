@@ -1143,46 +1143,57 @@ export default {
     const minute = scheduledTime.getUTCMinutes();
     const hour = scheduledTime.getUTCHours();
     const isUnified = cron === '* * * * *';
+    const hasBlizzardCreds = Boolean(env?.BLIZZARD_CLIENT_ID && env?.BLIZZARD_CLIENT_SECRET);
 
     // Blizzard: refrescar un lote de jugadores cada 5 minutos.
     // syncAllPlayers usa round-robin y MAX_SYNC_PER_RUN=3, así evitamos superar
     // el límite de subrequests del Worker y reducimos mucho la antigüedad de ratings.
+    // Si faltan credenciales de Blizzard, se omite en silencio (sin spam a Discord
+    // ni escrituras de error en KV) y se reactiva solo al añadir los secretos.
     if (cron === '*/5 * * * *' || (isUnified && minute % 5 === 0)) {
-      console.log(`[CRON] Iniciando sincronización Blizzard: ${scheduledTime.toISOString()}`);
-      ctx.waitUntil(
-        (async () => {
-          try {
-            const result = await syncAllPlayers(env);
-            console.log(`[CRON] Blizzard sync: ${result.message}`);
-          } catch (err) {
-            console.error('[CRON] Error durante la sincronización Blizzard:', err);
-            await logError(err, 'cron_blizzard', env);
-          }
-        })()
-      );
+      if (!hasBlizzardCreds) {
+        console.log('[CRON] Blizzard sync omitido: BLIZZARD_CLIENT_ID/BLIZZARD_CLIENT_SECRET no configurados.');
+      } else {
+        console.log(`[CRON] Iniciando sincronización Blizzard: ${scheduledTime.toISOString()}`);
+        ctx.waitUntil(
+          (async () => {
+            try {
+              const result = await syncAllPlayers(env);
+              console.log(`[CRON] Blizzard sync: ${result.message}`);
+            } catch (err) {
+              console.error('[CRON] Error durante la sincronización Blizzard:', err);
+              await logError(err, 'cron_blizzard', env);
+            }
+          })()
+        );
+      }
     }
 
     // Ranking de guild: cada 30 minutos (minutos 2 y 32 UTC con cron unificado),
     // escalonado respecto al refresco de jugadores para no sumar subrequests.
     if (cron === '*/30 * * * *' || (isUnified && minute % 30 === 2)) {
-      ctx.waitUntil(
-        (async () => {
-          try {
-            const partial = await env.EXILIUM_KV.get('cache:guild-ranking:partial', 'json');
-            if (partial) {
-              const off = partial.offset || 0;
-              const result = await buildGuildRanking(env, String(off));
-              console.log(`[CRON] Guild ranking phase: ${result.status}`);
-            } else {
-              const result = await buildGuildRanking(env, '0');
-              console.log(`[CRON] Guild ranking started: ${result.status}`);
+      if (!hasBlizzardCreds) {
+        console.log('[CRON] Guild ranking omitido: BLIZZARD_CLIENT_ID/BLIZZARD_CLIENT_SECRET no configurados.');
+      } else {
+        ctx.waitUntil(
+          (async () => {
+            try {
+              const partial = await env.EXILIUM_KV.get('cache:guild-ranking:partial', 'json');
+              if (partial) {
+                const off = partial.offset || 0;
+                const result = await buildGuildRanking(env, String(off));
+                console.log(`[CRON] Guild ranking phase: ${result.status}`);
+              } else {
+                const result = await buildGuildRanking(env, '0');
+                console.log(`[CRON] Guild ranking started: ${result.status}`);
+              }
+            } catch (err) {
+              console.error('[CRON] Error en guild ranking build:', err);
+              await logError(err, 'cron_guild_ranking', env);
             }
-          } catch (err) {
-            console.error('[CRON] Error en guild ranking build:', err);
-            await logError(err, 'cron_guild_ranking', env);
-          }
-        })()
-      );
+          })()
+        );
+      }
     }
 
     // Noticias: cada 6 horas (00:04, 06:04, 12:04, 18:04 UTC con cron unificado),

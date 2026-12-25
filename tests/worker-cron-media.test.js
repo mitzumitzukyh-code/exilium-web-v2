@@ -51,6 +51,8 @@ function makeCtx() {
 
 function makeEnv(extra = {}) {
   return {
+    BLIZZARD_CLIENT_ID: 'test-id',
+    BLIZZARD_CLIENT_SECRET: 'test-secret',
     EXILIUM_KV: {
       get: vi.fn(async () => null),
       put: vi.fn(async () => {}),
@@ -187,5 +189,35 @@ describe('scheduled() con cron unificado', () => {
     );
     await ctx2.flush();
     expect(mocks.logError).toHaveBeenCalledWith(expect.any(Error), 'cron_guild_ranking', envFailKv);
+  });
+
+  it('omite Blizzard sync y guild ranking sin alertar a Discord cuando faltan credenciales', async () => {
+    const envNoBlizzard = makeEnv({
+      BLIZZARD_CLIENT_ID: undefined,
+      BLIZZARD_CLIENT_SECRET: undefined,
+    });
+
+    const ctx1 = makeCtx();
+    await worker.scheduled(
+      { cron: '* * * * *', scheduledTime: Date.UTC(2026, 11, 25, 0, 0) },
+      envNoBlizzard,
+      ctx1
+    );
+    await ctx1.flush();
+    expect(mocks.syncAllPlayers).not.toHaveBeenCalled();
+    expect(mocks.tickStateMachine).toHaveBeenCalledTimes(1);
+    expect(mocks.logError).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    const ctx2 = makeCtx();
+    await worker.scheduled(
+      { cron: '* * * * *', scheduledTime: Date.UTC(2026, 11, 25, 0, 2) },
+      envNoBlizzard,
+      ctx2
+    );
+    await ctx2.flush();
+    expect(mocks.buildGuildRanking).not.toHaveBeenCalled();
+    expect(mocks.tickStateMachine).toHaveBeenCalledTimes(1);
+    expect(mocks.logError).not.toHaveBeenCalled();
   });
 });

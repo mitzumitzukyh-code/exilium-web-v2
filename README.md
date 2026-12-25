@@ -262,7 +262,8 @@ El worker ejecuta cada 30 minutos (`*/30 * * * *`):
 - **Fix de alertas `500 global_unhandled` (`reading 'get'`) en Discord:** se consolidaron los 4 cron triggers de `wrangler.toml` en 1 (`* * * * *`) con minutos escalonados en `worker/index.js` para no superar el límite de 5 crons de Workers Free (`code: 10072`). Esto permitió desplegar finalmente el Worker (`f86c3705-0225-47f8-b397-3da339e60716`), y `/media/*` ahora responde `503` sin spam a Discord. Tests nuevos en `tests/worker-cron-media.test.js` (101/101 tests OK).
 - **CI de Cloudflare Pages desbloqueado:** se creó el token `Exilium Pages Deploy` (`Cloudflare Pages: Editar`) y se configuró como `CLOUDFLARE_PAGES_API_TOKEN` en GitHub Secrets (`Deploy Pages` ✓).
 - **Privacidad (`deploy/privacy.html`):** propietario actualizado a **Pandazum** y correo de contacto a **`exiliumguild2025@gmail.com`** (publicado en vivo).
-- **Informe completo y mejoras futuras:** [`docs/INCIDENTE-2026-12-25.md`](docs/INCIDENTE-2026-12-25.md).
+- **Blizzard en pausa (sin spam a Discord):** `BLIZZARD_CLIENT_ID`/`BLIZZARD_CLIENT_SECRET` no están configurados desde septiembre de 2026; `scheduled()` ahora omite en silencio `syncAllPlayers` y `buildGuildRanking` cuando faltan credenciales (sin alertas a Discord ni escrituras de error en KV) y se reactiva solo al añadir los secretos.
+- **Informe completo, mejoras futuras y checklist para retomar:** [`docs/INCIDENTE-2026-12-25.md`](docs/INCIDENTE-2026-12-25.md).
 
 ### 2026-06-28 — Dominio propio + casino TIEMPO REAL (Durable Object + WebSockets) + video de pleno
 

@@ -107,3 +107,52 @@ Registro completo de los problemas detectados en producción (`api.guild-exilium
    - En la verificación del 25-dic, los artículos públicos más recientes de `GET /api/news` tenían fecha de junio de 2026 (`2026-06-21`). Confirmar desde `/admin` (`GET /admin/news/cron-status`) si el cron está importando borradores pendientes de aprobación o si alguna fuente RSS/traducción IA está fallando (ahora cualquier excepción quedará registrada como `cron_news` en Discord/KV).
 9. **Correr los tests automáticamente en CI:**
    - Añadir un job previo en los workflows de deploy (o un workflow de PR) que ejecute `npm test` / `npx vitest run` antes de desplegar a producción.
+
+---
+
+## 6. Actualización posterior — Blizzard en pausa (modo mantenimiento)
+
+El mismo 25-dic-2026, tras desplegar el cron único, apareció un **segundo error distinto** en Discord `#errores`:
+
+- **`Error en cron_guild_ranking`** (`13:32:12Z` y `14:02:12Z`, minutos `:02` y `:32` UTC):
+  > `Blizzard OAuth: BLIZZARD_CLIENT_ID o BLIZZARD_CLIENT_SECRET no configurados en env.`
+
+### Diagnóstico confirmado en producción
+- En el Worker **`exilium-blizzard`** faltan los secretos `BLIZZARD_CLIENT_ID` y/o `BLIZZARD_CLIENT_SECRET` **desde septiembre de 2026**:
+  - `GET /api/guild-ranking`: `generated_at: 2026-09-07T16:00:35.894Z`
+  - `GET /api/players`: últimos `last_success` en `2026-09-12 / 2026-09-13`, con `sync_status: "error"` y el mismo mensaje de Blizzard OAuth.
+- Antes no saltaba en Discord porque:
+  - El deploy del Worker estaba bloqueado (límite de 5 crons).
+  - `syncAllPlayers()` (`worker/players.js`) atrapa el error en silencio y solo lo guarda en KV (`last_error`), mientras que `buildGuildRanking()` (`worker/guild-ranking.js`) sí lanza la excepción hacia `logError(..., 'cron_guild_ranking')`.
+
+### Decisión y fix aplicado (sin añadir credenciales)
+Por decisión del responsable del repo, el proyecto queda **en pausa / sin esas credenciales** hasta que el cliente reactive el acuerdo. Para evitar spam en Discord y escrituras innecesarias de error en KV:
+- En `worker/index.js` (`scheduled()`), se valida `hasBlizzardCreds = Boolean(env?.BLIZZARD_CLIENT_ID && env?.BLIZZARD_CLIENT_SECRET)`.
+- Si faltan, tanto **`syncAllPlayers` (`*/5`)** como **`buildGuildRanking` (`*/30`)** se omiten con un `console.log` informativo (sin `logError`, sin alerta a Discord y sin ensuciar KV).
+- El cron del **casino** (`tickStateMachine`) y el de **noticias** (`runNewsCron`) siguen funcionando normalmente.
+- Añadido test específico en `tests/worker-cron-media.test.js` que verifica esta omisión silenciosa.
+- **No se requiere ningún cambio de código para reactivar Blizzard:** basta agregar los secretos en Cloudflare y ambos jobs volverán a ejecutarse en el siguiente ciclo.
+
+---
+
+## 7. Checklist para retomar el proyecto sin perderse
+
+Si algún día se retoma este repo, seguir este orden:
+
+1. **Secretos del Worker (`Cloudflare Dashboard → Workers y Pages → exilium-blizzard → Settings → Variables and Secrets`):**
+   - Agregar `BLIZZARD_CLIENT_ID` y `BLIZZARD_CLIENT_SECRET` (desde `https://develop.battle.net/access/clients`).
+   - Confirmar que también sigan activos `ADMIN_KEY`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_WEBHOOK_URL` y `FRONTEND_URL`.
+   - Esperar 5–32 min y verificar `GET /api/players` (`sync.sync_status === "ok"`) y `GET /api/guild-ranking` (`generated_at` reciente).
+2. **Media del Salón de la Fama:**
+   - Activar R2 (`exilium-media`) + descomentar `[[r2_buckets]]` en `wrangler.toml`, **o** mover los dos archivos antiguos a `deploy/assets/` y actualizar `config:hall_of_fame` en KV.
+3. **CI / Despliegues:**
+   - Revisar y fusionar el PR #8 (`docs/runbook-despliegue`).
+   - Resolver el `HTTP 403` del paso `Smoke test production` en `deploy-worker.yml` y `deploy-pages.yml` (regla WAF con header secreto o verificación por API de Cloudflare).
+   - Actualizar `actions/checkout` y `actions/setup-node` a versiones con Node 24 y agregar `npm test` como gate previo al deploy.
+4. **Orden y limpieza de deuda técnica conocida:**
+   - Hay archivos heredados y docs que se contradicen (por ejemplo, `README.md` y `docs/RULETA.md` sobre el diseño oficial de la ruleta — confirmar qué versión vive en `deploy/sala-pandacoins-standalone.html` antes de tocar casino).
+   - Auditar `deploy/js/admin.js:4067` (`https://exilium-app-auth.mitzumitzukyhs.workers.dev`) y decidir si migrarlo a subdominio propio.
+   - Revisar `GET /admin/news/cron-status` (los artículos públicos visibles en `/api/news` son de junio de 2026).
+   - Habilitar `[observability]` (logs + traces) en `wrangler.toml` y deduplicación/rate-limit en `worker/errors.js`.
+   - Revisar las funciones `syncAllPlayers()` (para que no deje de alertar si falla Blizzard cuando *sí* hay credenciales) y `casino_ws` (añadir `method` al `logError`).
+
