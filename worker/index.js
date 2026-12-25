@@ -1138,11 +1138,17 @@ export default {
   },
 
   async scheduled(event, env, ctx) {
+    const cron = event?.cron || '* * * * *';
+    const scheduledTime = new Date(event?.scheduledTime || Date.now());
+    const minute = scheduledTime.getUTCMinutes();
+    const hour = scheduledTime.getUTCHours();
+    const isUnified = cron === '* * * * *';
+
     // Blizzard: refrescar un lote de jugadores cada 5 minutos.
     // syncAllPlayers usa round-robin y MAX_SYNC_PER_RUN=3, así evitamos superar
     // el límite de subrequests del Worker y reducimos mucho la antigüedad de ratings.
-    if (event.cron === '*/5 * * * *') {
-      console.log(`[CRON] Iniciando sincronización Blizzard: ${new Date().toISOString()}`);
+    if (cron === '*/5 * * * *' || (isUnified && minute % 5 === 0)) {
+      console.log(`[CRON] Iniciando sincronización Blizzard: ${scheduledTime.toISOString()}`);
       ctx.waitUntil(
         (async () => {
           try {
@@ -1156,14 +1162,13 @@ export default {
       );
     }
 
-    // Ranking de guild: mantener trabajo pesado cada 30 minutos, separado del
-    // refresco de jugadores para que una fase parcial del ranking nunca bloquee
-    // la actualización de datos provenientes de Blizzard.
-    if (event.cron === '*/30 * * * *') {
+    // Ranking de guild: cada 30 minutos (minutos 2 y 32 UTC con cron unificado),
+    // escalonado respecto al refresco de jugadores para no sumar subrequests.
+    if (cron === '*/30 * * * *' || (isUnified && minute % 30 === 2)) {
       ctx.waitUntil(
         (async () => {
-          const partial = await env.EXILIUM_KV.get('cache:guild-ranking:partial', 'json');
           try {
+            const partial = await env.EXILIUM_KV.get('cache:guild-ranking:partial', 'json');
             if (partial) {
               const off = partial.offset || 0;
               const result = await buildGuildRanking(env, String(off));
@@ -1180,16 +1185,27 @@ export default {
       );
     }
 
-    if (event.cron === '0 */6 * * *') {
-      const results = await runNewsCron(env);
-      console.log('[CRON] News import:', JSON.stringify(results));
+    // Noticias: cada 6 horas (00:04, 06:04, 12:04, 18:04 UTC con cron unificado),
+    // escalonado para no coincidir con Blizzard ni guild ranking.
+    if (cron === '0 */6 * * *' || (isUnified && minute === 4 && hour % 6 === 0)) {
+      ctx.waitUntil(
+        (async () => {
+          try {
+            const results = await runNewsCron(env);
+            console.log('[CRON] News import:', JSON.stringify(results));
+          } catch (err) {
+            console.error('[CRON] Error en news import:', err);
+            await logError(err, 'cron_news', env);
+          }
+        })()
+      );
     }
 
     // C2 — Avanzar el motor del casino cada minuto aunque no haya tráfico de
     // polling. Antes, tickStateMachine solo se ejecutaba dentro de cada request,
     // por lo que con todos los jugadores desconectados la sala se congelaba en
     // 'spinning' o 'result' indefinidamente (rondas atascadas, apuestas colgadas).
-    if (event.cron === '* * * * *') {
+    if (isUnified) {
       ctx.waitUntil(
         (async () => {
           try {

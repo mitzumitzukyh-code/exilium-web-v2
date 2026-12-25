@@ -12,8 +12,10 @@ routes = [
   { pattern = "api.guild-exilium.com", custom_domain = true }
 ]
 
+# Un único cron trigger para no superar el límite de 5 crons por cuenta del plan
+# Workers Free (error 10072). scheduled() despacha cada tarea según minuto/hora UTC.
 [triggers]
-crons = ["*/5 * * * *", "*/30 * * * *", "0 */6 * * *", "* * * * *"]
+crons = ["* * * * *"]
 
 # Durable Object: mesa de ruleta en tiempo real (WebSockets, estado fuerte).
 [[durable_objects.bindings]]
